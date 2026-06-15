@@ -1,0 +1,214 @@
+server:
+  port: 8080 # 业务端口
+  # 若前端提示 Network Error / 超时，但此处日志显示「Web-响应完成」：多为客户端或反向代理先断开，
+  # 后端仍会把任务跑完。请把 axios（或 fetch）timeout、Nginx 的 proxy_read_timeout / send_timeout
+  # 调到 ≥120s（长音频上传 + ASR + 大模型链路易超过 10s）。
+
+spring:
+  application:
+    name: antifraud-backend-a
+  profiles:
+    active: ${SPRING_PROFILES_ACTIVE:dev}
+
+  # --- 文件上传配置 ---
+  servlet:
+    multipart:
+      enabled: true
+      max-file-size: 50MB
+      max-request-size: 100MB
+
+  # --- 异步任务线程池 ---
+  task:
+    execution:
+      pool:
+        core-size: 5
+        max-size: 10
+        queue-capacity: 100
+        thread-name-prefix: async-task-
+      shutdown:
+        await-termination: true
+        await-termination-period: 30s
+
+  # --- 数据库配置 ---
+  datasource:
+    url: jdbc:mysql://${DB_HOST:localhost}:${DB_PORT:3306}/${DB_NAME:antifraud_db}?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Shanghai&characterEncoding=utf-8
+    username: ${DB_USERNAME:root}
+    # ✅ 安全优化：使用 Maven 占位符，打包时会被 pom.xml 中的属性替换
+    # 兼容两种环境变量命名：DB_PASSWORD（推荐）/ db.password（旧）
+    password: ${DB_PASSWORD:${db.password:}}
+    driver-class-name: com.mysql.cj.jdbc.Driver
+
+  # --- JPA 配置 ---
+  jpa:
+    hibernate:
+      ddl-auto: ${JPA_DDL_AUTO:update}
+    show-sql: ${JPA_SHOW_SQL:false}
+    open-in-view: false
+    properties:
+      hibernate:
+        format_sql: ${JPA_FORMAT_SQL:false}
+
+app:
+  cors:
+    allowed-origin-patterns: ${APP_CORS_ALLOWED_ORIGIN_PATTERNS:*}
+  upload:
+    base-dir: ${APP_UPLOAD_BASE_DIR:uploads}
+    public-prefix: ${APP_UPLOAD_PUBLIC_PREFIX:/uploads}
+    image:
+      max-size-bytes: ${APP_UPLOAD_IMAGE_MAX_SIZE_BYTES:5242880}
+
+# --- 自定义配置 ---
+jwt:
+  # ✅ 特别注意：此处必须为长字符串，满足 Java 代码中 >=32 字符的要求
+  secret: ${JWT_SECRET}
+  expiration: 604800000 # 7天 (毫秒)
+
+model:
+  service:
+    url: https://u917421-8dfb-1bdf90b8.westd.seetacloud.com:8443
+  api:
+    # 通用大模型最终研判（请求体 user_input；远端路由名可能仍为 /atf/predict，仅为兼容；语音转写由 integrations.asr 即 ASR）
+    predict-path: /atf/predict
+    # 读取环境变量 MODEL_API_KEY（不提供默认值，避免误用）
+    key: ${MODEL_API_KEY}
+    connect-timeout: 5000
+    read-timeout: 30000
+
+# 监护人通报已在 GuardianService prod 实现（LocalGuardianServiceImpl）内完成，无需外置「后端 B」。
+
+integrations:
+  rag:
+    # 与服务端 @app.post("/rag/update") 对齐
+    update-url: https://u917421-8dfb-1bdf90b8.westd.seetacloud.com:8443/rag/update
+    auto-intel:
+      enabled: false
+      cron: "0 0 3 * * ?"
+      auto-push-low-risk: true
+      min-quality-score: 0.58
+      manual-review-impact-threshold: 0.72
+      max-items-per-run: 20
+      sources:
+        - name: gov-anti-fraud-2025
+          url: https://www.gov.cn/lianbo/bumen/202506/content_7028568.htm
+          type: OFFICIAL
+          trust-score: 0.96
+        - name: miit-12381
+          url: https://www.miit.gov.cn/jgsj/waj/gzdt/art/2021/art_b908efde5a11495ead9829bc0f46819b.html
+          type: OFFICIAL
+          trust-score: 0.95
+        - name: ftc-scam-alert
+          url: https://www.ftc.gov/scam-alert
+          type: OFFICIAL
+          trust-score: 0.90
+        - name: ic3-annual-reports
+          url: https://www.ic3.gov/AnnualReport/Reports/Reports/
+          type: OFFICIAL
+          trust-score: 0.90
+  deepfake:
+    # 与服务端 @app.post("/deepfake/detect") + DeepFakeRequest(image_base64) 对齐
+    base-url: https://u917421-8dfb-1bdf90b8.westd.seetacloud.com:8443
+    use-json-body: true
+    # 仅当 use-json-body: false（旧接口 multipart）时使用
+    multipart-field: file
+  # 本地 TextCNN 初筛：启动 serve.py 且 E:\antifraud\cnn\textcnn_fraud_model.h5（或 CNN_MODEL_H5）就位后将 enabled 改为 true
+  av-sync:
+    # 为空时不调用远程模型，响应 av_sync_status=UNKNOWN；接入后填模型服务地址即可
+    base-url:
+    analyze-path: /avsync/analyze
+    use-json-body: true
+    multipart-field: video
+  cnn:
+    enabled: true
+    base-url: http://127.0.0.1:18888
+    connect-timeout-ms: 3000
+    read-timeout-ms: 30000
+    fraud-threshold: 0.5
+    min-text-chars: 8
+  asr:
+    # ASR 语音→文字 HTTP 路径（相对 model.service.url）；与下方大模型 predict-path 区分
+    recognize-path: /asr/recognize
+    # 与 Python 侧「纯 audio_base64」对齐；若服务只收 multipart，改为 false
+    use-json-body: true
+    # use-json-body=false 时生效：multipart 字段名（file / audio）
+    multipart-field: audio
+    # 以下为「三分路」JSON 键名（逗号分隔）：同时命中说话人 1+2 时，字幕表仅归档落库，两路正文拼入 finalInputText 送大模型；与代码内默认值一致时可省略
+    # subtitle-storage-json-keys: subtitle_table,subtitle_srt,字幕表,1
+    # speaker1-llm-json-keys: 2,speaker_1,spk_0,说话人1
+    # speaker2-llm-json-keys: 3,speaker_2,spk_1,说话人2
+  ocr:
+    extract-path: /ocr/extract
+    # 与 ASR 对称：默认 JSON + image_base64；若服务只收 multipart 再改 false
+    use-json-body: true
+    # use-json-body=false 时生效：multipart 字段名（file / image）
+    multipart-field: file
+
+# --- 业务策略配置 ---
+# scoring / psychology 必须与 video 同级（antifraud.scoring），否则绑定不到 ConfigurationProperties
+antifraud:
+  video:
+    ffmpeg-path: ffmpeg
+    keyframe-offset-seconds: 1
+    timeline-frame-interval-seconds: 2
+    timeline-max-frames: 6
+    enabled: true
+  scoring:
+    memory-retention-days: 90
+    # 画像/长期记忆侧「偏高危」参考线（0–1），略低于原 0.8 以便更易命中统计
+    high-risk-threshold: 0.62
+    weight:
+      confidence: 0.4
+      accumulated: 0.6
+    alpha:
+      new-score: 0.3
+      old-score: 0.7
+    # 正文 1–10 分与综合分对齐：整体调敏（较原 7/9/10 下调）
+    narrative-risk:
+      enabled: true
+      warn-at-points: 5
+      strong-warn-at-points: 7
+      block-at-points: 8
+  psychology:
+    score-increment: 5.0
+    credulity-increment: 2.0
+    max-score: 100.0
+    total-score-alpha: 0.30
+  memory:
+    recent-days: 7
+    recent-max-records: 200
+    critical-impact-threshold: 0.8
+    critical-max-records: 100
+    monthly-lookback-months: 12
+    monthly-max-records: 12
+    session-max-total: 120
+    decay-half-life-days: 30
+    recent-boost-days: 7
+    recent-boost-multiplier: 2.0
+    profile-drift-threshold: 0.35
+    monthly-snapshot-enabled: true
+    semantic-drift-enabled: true
+    semantic-drift-lookback-months: 6
+    semantic-drift-window-days: 45
+    semantic-drift-threshold: 0.40
+    semantic-drift-min-input-chars: 10
+
+# --- 监控配置 ---
+management:
+  server:
+    port: 8082
+  endpoints:
+    web:
+      exposure:
+        include: ${MANAGEMENT_ENDPOINTS:health,info}
+  prometheus:
+    metrics:
+      export:
+        enabled: ${MANAGEMENT_PROMETHEUS_ENABLED:false}
+
+# --- 日志配置 ---
+logging:
+  level:
+    root: INFO
+    org.springframework: WARN
+    org.myitcode.antifraud_web: ${APP_LOG_LEVEL:INFO}
+    # 勿对 RestTemplate 开 DEBUG：会把整段 JSON（含 audio_base64 等）打到日志
+    org.springframework.web.client.RestTemplate: WARN

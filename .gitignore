@@ -1,0 +1,44 @@
+# Build outputs
+target/
+*.class
+
+# Logs and runtime files
+*.log
+logs/
+uploads/
+tmp/
+temp/
+
+# IDE and editor state
+.idea/
+*.iml
+.vscode/
+
+# Local configuration and secrets
+.env
+.env.*
+*.local
+application-local.yml
+application-prod.yml
+application-*.local.yml
+
+# Generated or scratch extraction files
+_*.txt
+
+# Python caches
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# ML model artifacts
+cnn/*.h5
+cnn/*.keras
+cnn/*.pt
+cnn/*.pth
+cnn/*.onnx
+cnn/tokenizer.json
+cnn/models/
+
+# OS files
+.DS_Store
+Thumbs.db

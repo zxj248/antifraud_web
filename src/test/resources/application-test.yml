@@ -1,0 +1,37 @@
+spring:
+  datasource:
+    url: jdbc:h2:mem:antifraud_test;MODE=MySQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1
+    username: sa
+    password:
+    driver-class-name: org.h2.Driver
+  jpa:
+    hibernate:
+      ddl-auto: create-drop
+    show-sql: false
+  task:
+    scheduling:
+      enabled: false
+
+jwt:
+  secret: test-secret-key-for-antifraud-context-loads-32chars
+  expiration: 604800000
+
+model:
+  service:
+    url: http://127.0.0.1:9999
+  api:
+    predict-path: /atf/predict
+    key: test-model-key
+    connect-timeout: 500
+    read-timeout: 500
+
+integrations:
+  cnn:
+    enabled: false
+  rag:
+    auto-intel:
+      enabled: false
+
+antifraud:
+  memory:
+    monthly-snapshot-enabled: false
